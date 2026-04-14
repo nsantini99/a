@@ -484,6 +484,7 @@ export const PLUGIN_CAPABILITIES = [
   "webhooks.receive",
   "http.outbound",
   "secrets.read-ref",
+  "secrets.write",
   // Agent Tools
   "agent.tools.register",
   // UI
