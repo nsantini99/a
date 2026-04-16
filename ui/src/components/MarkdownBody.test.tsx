@@ -4,13 +4,50 @@ import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { buildAgentMentionHref, buildProjectMentionHref, buildSkillMentionHref } from "@paperclipai/shared";
+import {
+  buildAgentMentionHref,
+  buildProjectMentionHref,
+  buildSkillMentionHref,
+} from "@paperclipai/shared/project-mentions";
 import { ThemeProvider } from "../context/ThemeContext";
 import { MarkdownBody } from "./MarkdownBody";
 import { queryKeys } from "../lib/queryKeys";
 
 const mockIssuesApi = vi.hoisted(() => ({
   get: vi.fn(),
+}));
+
+vi.mock("@paperclipai/shared", () => ({
+  AGENT_ICON_NAMES: ["bot", "code"],
+  deriveAgentUrlKey: (name?: string | null, id?: string | null) => name ?? id ?? "",
+  deriveProjectUrlKey: (name?: string | null, id?: string | null) => name ?? id ?? "",
+  normalizeProjectUrlKey: (name?: string | null) => name ?? "",
+  hasNonAsciiContent: (value?: string | null) => /[^\x00-\x7F]/.test(value ?? ""),
+  parseAgentMentionHref: (href: string) => {
+    if (!href.startsWith("agent://")) return null;
+    const url = new URL(href);
+    return {
+      agentId: `${url.hostname}${url.pathname}`.replace(/^\/+/, "").trim(),
+      icon: url.searchParams.get("i") ?? url.searchParams.get("icon"),
+    };
+  },
+  parseProjectMentionHref: (href: string) => {
+    if (!href.startsWith("project://")) return null;
+    const url = new URL(href);
+    const color = url.searchParams.get("c") ?? url.searchParams.get("color");
+    return {
+      projectId: `${url.hostname}${url.pathname}`.replace(/^\/+/, "").trim(),
+      color: color ? `#${color.replace(/^#/, "")}` : null,
+    };
+  },
+  parseSkillMentionHref: (href: string) => {
+    if (!href.startsWith("skill://")) return null;
+    const url = new URL(href);
+    return {
+      skillId: `${url.hostname}${url.pathname}`.replace(/^\/+/, "").trim(),
+      slug: url.searchParams.get("s") ?? url.searchParams.get("slug"),
+    };
+  },
 }));
 
 vi.mock("@/lib/router", () => ({
@@ -99,9 +136,10 @@ describe("MarkdownBody", () => {
   it("sanitizes unsafe javascript markdown links", () => {
     const html = renderMarkdown("[click me](javascript:alert(document.cookie))");
 
-    expect(html).toContain('<a href="" rel="noreferrer"');
+    expect(html).toContain('<a href=""');
     expect(html).toContain(">click me</a>");
     expect(html).not.toContain("javascript:");
+    expect(html).not.toContain('target="_blank"');
   });
 
   it("uses soft-break styling by default", () => {
@@ -168,6 +206,28 @@ describe("MarkdownBody", () => {
     expect(html).toContain("text-red-600");
   });
 
+  it("opens external links in a new tab", () => {
+    const html = renderMarkdown("[GitHub PR](https://github.com/paperclipai/paperclip/pull/3711)");
+
+    expect(html).toContain('href="https://github.com/paperclipai/paperclip/pull/3711"');
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain('rel="noopener noreferrer"');
+  });
+
+  it("keeps relative markdown links in the current tab", () => {
+    const html = renderMarkdown("[Guide](/help/guide)");
+
+    expect(html).toContain('href="/help/guide"');
+    expect(html).not.toContain('target="_blank"');
+  });
+
+  it("keeps mention chips as internal navigation links", () => {
+    const html = renderMarkdown(`[@CodexCoder](${buildAgentMentionHref("agent-123", "code")})`);
+
+    expect(html).toContain('href="/agents/agent-123"');
+    expect(html).not.toContain('target="_blank"');
+  });
+
   it("linkifies issue identifiers inside inline code spans", () => {
     const html = renderMarkdown("Reference `PAP-1271` here.", [
       { identifier: "PAP-1271", status: "done" },
@@ -192,6 +252,7 @@ describe("MarkdownBody", () => {
     expect(html).not.toContain('href="/issues/PAP-1271"');
     expect(html).toContain("Depends on PAP-1271");
     expect(html).toContain('href="PAP-1271"');
+    expect(html).not.toContain('target="_blank"');
   });
 
   it("applies wrap-friendly styles to long inline content", () => {
