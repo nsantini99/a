@@ -499,9 +499,11 @@ export function agentRoutes(db: Db) {
 
   function parseSchedulerHeartbeatPolicy(runtimeConfig: unknown) {
     const heartbeat = asRecord(asRecord(runtimeConfig)?.heartbeat) ?? {};
+    const rawModel = heartbeat.model;
     return {
       enabled: parseBooleanLike(heartbeat.enabled) ?? false,
       intervalSec: Math.max(0, parseNumberLike(heartbeat.intervalSec) ?? 0),
+      model: typeof rawModel === "string" && rawModel.trim().length > 0 ? rawModel.trim() : null,
     };
   }
 
@@ -1084,6 +1086,7 @@ export function agentRoutes(db: Db) {
           adapterType: row.adapterType,
           intervalSec: policy.intervalSec,
           heartbeatEnabled: policy.enabled,
+          heartbeatModel: policy.model,
           schedulerActive: statusEligible && policy.enabled && policy.intervalSec > 0,
           lastHeartbeatAt: row.lastHeartbeatAt,
         };
@@ -2018,6 +2021,24 @@ export function agentRoutes(db: Db) {
         requestedAdapterType,
         effectiveAdapterConfig,
       );
+    }
+
+    if (Object.prototype.hasOwnProperty.call(patchData, "runtimeConfig")) {
+      const existingRuntimeConfig = asRecord(existing.runtimeConfig) ?? {};
+      const incomingRuntimeConfig = asRecord(patchData.runtimeConfig) ?? {};
+      const mergedRuntimeConfig = { ...existingRuntimeConfig };
+      for (const [key, value] of Object.entries(incomingRuntimeConfig)) {
+        const existingValue = existingRuntimeConfig[key];
+        if (
+          typeof value === "object" && value !== null && !Array.isArray(value) &&
+          typeof existingValue === "object" && existingValue !== null && !Array.isArray(existingValue)
+        ) {
+          mergedRuntimeConfig[key] = { ...existingValue as Record<string, unknown>, ...value as Record<string, unknown> };
+        } else {
+          mergedRuntimeConfig[key] = value;
+        }
+      }
+      patchData.runtimeConfig = mergedRuntimeConfig;
     }
 
     const actor = getActorInfo(req);
